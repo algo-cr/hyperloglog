@@ -19,6 +19,9 @@ class HyperLogLog
   Q_BITS    = 64 - PRECISION # 52
   ALPHA_INF = 0.5 / Math.log(2.0)
 
+  private INV_POW2_24 = 2.0 ** -24
+  private INV_POW2_Q  = 2.0 ** -Q_BITS
+
   # Raw 4,096-byte register slice.
   getter registers : Slice(UInt8)
 
@@ -31,19 +34,21 @@ class HyperLogLog
   # Updates the sketch directly from a pre-computed 64-bit *hash*.
   @[AlwaysInline]
   def add_hash(hash : UInt64) : Nil
-    idx = (hash >> Q_BITS).to_i32
+    idx = (hash >> Q_BITS).to_i32!
     w = (hash << PRECISION) | (1_u64 << (PRECISION - 1))
-    rho = (w.leading_zeros_count + 1).to_u8
+    rho = (w.leading_zeros_count + 1).to_u8!
     regs = @registers.to_unsafe
     regs[idx] = rho if rho > regs[idx]
   end
 
   # Hashes *bytes* with XXH64 and inserts the digest into the sketch.
+  @[AlwaysInline]
   def add(bytes : Bytes) : Nil
     add_hash(XXHash.hash64(bytes))
   end
 
   # Hashes *value*'s UTF-8 bytes with XXH64 and inserts the digest into the sketch.
+  @[AlwaysInline]
   def add(value : String) : Nil
     add_hash(XXHash.hash64(value))
   end
@@ -87,10 +92,12 @@ class HyperLogLog
     raise ArgumentError.new("Invalid HyperLogLog register length #{other_regs.size}") unless other_regs.size == REGISTERS
     dst = @registers.to_unsafe
     src = other_regs.to_unsafe
+    return self if dst == src
     i = 0
     while i < REGISTERS
+      dv = dst[i]
       ov = src[i]
-      dst[i] = ov if ov > dst[i]
+      dst[i] = ov > dv ? ov : dv
       i += 1
     end
     self
@@ -98,17 +105,27 @@ class HyperLogLog
 
   # Resets all registers to zero.
   def clear : Nil
-    @registers.fill(0_u8)
+    Intrinsics.memset(@registers.to_unsafe.as(Void*), 0_u8, REGISTERS.to_u64, false)
   end
 
   # Returns `true` if all registers are zero.
   def empty? : Bool
-    @registers.all?(&.==(0_u8))
+    ptr = @registers.to_unsafe
+    i = 0
+    while i < REGISTERS
+      w = uninitialized UInt64
+      Intrinsics.memcpy(pointerof(w).as(Void*), (ptr + i).as(Void*), 8_u64, false)
+      return false if w != 0_u64
+      i += 8
+    end
+    true
   end
 
   # Returns a deep copy of this sketch.
   def dup : HyperLogLog
-    HyperLogLog.new(@registers.dup)
+    buf = Pointer(UInt8).malloc(REGISTERS)
+    Intrinsics.memcpy(buf.as(Void*), @registers.to_unsafe.as(Void*), REGISTERS.to_u64, false)
+    HyperLogLog.new(Bytes.new(buf, REGISTERS))
   end
 
   # Returns `true` if *other* has identical register values.
@@ -126,28 +143,83 @@ class HyperLogLog
   # Raises `ArgumentError` if `bytes.size != REGISTERS`.
   def self.deserialize(bytes : Bytes) : HyperLogLog
     raise ArgumentError.new("Invalid HyperLogLog serialized length #{bytes.size}") unless bytes.size == REGISTERS
-    new(bytes.dup)
+    buf = Pointer(UInt8).malloc(REGISTERS)
+    Intrinsics.memcpy(buf.as(Void*), bytes.to_unsafe.as(Void*), REGISTERS.to_u64, false)
+    new(Bytes.new(buf, REGISTERS))
   end
 
   # Estimates distinct cardinality using the Ertl (2017) unbiased estimator.
   def estimate : Float64
-    counts = StaticArray(Int32, 54).new(0)
+    raise Error.new("Invalid HyperLogLog register length #{@registers.size}") unless @registers.size == REGISTERS
+
     regs = @registers.to_unsafe
-    i = 0
-    while i < REGISTERS
-      r = regs[i].to_i32
-      counts.to_unsafe[r] += 1 if r < 54
-      i += 1
+
+    # Pass 1: count zero registers and find max register value in 128-byte UInt8
+    # chunks (pure 16-lane NEON `cmeq.16b` + `sub.16b` + `umax.16b`).
+    c_zero = 0_u32
+    max_r = 0_u8
+    outer = 0
+    while outer < REGISTERS
+      z_chunk = 0_u8
+      p = regs + outer
+      j = 0
+      while j < 128
+        r = p[j]
+        z_chunk &+= (r == 0_u8 ? 1_u8 : 0_u8)
+        max_r = r if r > max_r
+        j += 1
+      end
+      c_zero &+= z_chunk.to_u32
+      outer += 128
     end
+
+    return 0.0 if c_zero == REGISTERS.to_u32
 
     m = REGISTERS.to_f64
-    return 0.0 if counts[0] == REGISTERS
 
-    z = m * ertl_tau(1.0 - counts[Q_BITS + 1].to_f64 / m)
-    Q_BITS.downto(1) do |k|
-      z = (z + counts[k].to_f64) * 0.5
+    if max_r <= 24_u8
+      # Fast exact 32-bit fixed-point path: every non-zero register has 1 <= r <= 24,
+      # so 2^(24 - r) <= 2^23 and each 128-byte chunk sum <= 128 * 2^23 = 2^30 < UInt32::MAX.
+      # Auto-vectorizes cleanly to 4-lane NEON `ushl.4s` + `add.4s`.
+      total_sum = 0_u64
+      outer = 0
+      while outer < REGISTERS
+        chunk_sum = 0_u32
+        p = regs + outer
+        j = 0
+        while j < 128
+          r = p[j]
+          mask = r != 0_u8 ? 1_u32 : 0_u32
+          chunk_sum &+= mask.unsafe_shl(24_u32 &- r.to_u32)
+          j += 1
+        end
+        total_sum &+= chunk_sum.to_u64
+        outer += 128
+      end
+      z = total_sum.to_f64 * INV_POW2_24
+    else
+      # General exact 64-bit fixed-point path for r up to Q_BITS (52) and c_max (53).
+      fixed_sum = 0_u64
+      c_max = 0_u32
+      max_rho = (Q_BITS + 1).to_u8
+      i = 0
+      while i < REGISTERS
+        r = regs[i]
+        c_max &+= (r == max_rho ? 1_u32 : 0_u32)
+        mask = (r &- 1_u8) < Q_BITS.to_u8 ? 1_u64 : 0_u64
+        shift = (Q_BITS.to_u8 &- r) & 63_u8
+        fixed_sum &+= mask.unsafe_shl(shift)
+        i += 1
+      end
+      z = fixed_sum.to_f64 * INV_POW2_Q
+      if c_max > 0_u32
+        z += m * ertl_tau(1.0 - c_max.to_f64 / m) * INV_POW2_Q
+      end
     end
-    z += m * ertl_sigma(counts[0].to_f64 / m)
+
+    if c_zero > 0_u32
+      z += m * ertl_sigma(c_zero.to_f64 / m)
+    end
     ALPHA_INF * m * m / z
   end
 
