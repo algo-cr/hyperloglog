@@ -1,0 +1,17 @@
+name: hyperloglog
+version: 0.1.0
+
+authors:
+  - Stephen Belanger
+
+description: |
+  Constant-memory mergeable HyperLogLog cardinality estimator (p = 12,
+  4,096 registers) using the Ertl (2017) unbiased estimator and XXH64 hashing.
+
+dependencies:
+  xxhash:
+    github: algo-cr/xxhash
+    branch: main
+
+crystal: '>= 1.22.0'
+license: MIT
