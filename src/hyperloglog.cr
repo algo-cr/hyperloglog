@@ -7,16 +7,36 @@ require "xxhash"
 # Relative standard error is approximately `1.04 / sqrt(4096) ≈ 1.625%` across
 # small (linear-counting regime), medium, and very large cardinalities while
 # consuming a fixed 4 KiB register buffer.
+#
+# ```
+# require "hyperloglog"
+#
+# hll = HyperLogLog.new
+# hll.add("user-1")
+# hll.add(42_u64)
+# hll.estimate # => ~2.0
+#
+# bytes = hll.serialize
+# restored = HyperLogLog.deserialize(bytes)
+# ```
 class HyperLogLog
+  # Current shard version.
   VERSION = "0.1.0"
 
   # Base exception for HyperLogLog errors.
   class Error < Exception
   end
 
+  # Register index precision `p` (number of leading hash bits selecting a register).
   PRECISION = 12
+
+  # Total number of 1-byte registers (`2^PRECISION = 4,096` bytes).
   REGISTERS = 1 << PRECISION # 4096 bytes
-  Q_BITS    = 64 - PRECISION # 52
+
+  # Number of remaining hash bits used to count leading zeros (`64 - PRECISION = 52`).
+  Q_BITS = 64 - PRECISION # 52
+
+  # Asymptotic HyperLogLog bias-correction constant (`0.5 / ln(2)`).
   ALPHA_INF = 0.5 / Math.log(2.0)
 
   private INV_POW2_24 = 2.0 ** -24
