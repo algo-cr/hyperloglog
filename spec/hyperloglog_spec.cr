@@ -2,7 +2,7 @@ require "./spec_helper"
 
 describe HyperLogLog do
   it "exposes version, error type, and constants" do
-    HyperLogLog::VERSION.should eq("0.1.0")
+    HyperLogLog::VERSION.should eq("1.0.0")
     HyperLogLog::PRECISION.should eq(12)
     HyperLogLog::REGISTERS.should eq(4096)
     HyperLogLog::Q_BITS.should eq(52)
