@@ -1,6 +1,5 @@
 name: hyperloglog
-version: 0.1.0
-
+version: 1.0.0
 authors:
   - Stephen Belanger
 
@@ -12,6 +11,10 @@ dependencies:
   xxhash:
     github: algo-cr/xxhash
     branch: main
+
+homepage: https://github.com/algo-cr/hyperloglog
+repository: https://github.com/algo-cr/hyperloglog
+documentation: https://algo-cr.github.io/hyperloglog
 
 crystal: '>= 1.22.0'
 license: MIT
