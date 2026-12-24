@@ -10,7 +10,7 @@ description: |
 dependencies:
   xxhash:
     github: algo-cr/xxhash
-    branch: main
+    version: ~> 1.0.0
 
 homepage: https://github.com/algo-cr/hyperloglog
 repository: https://github.com/algo-cr/hyperloglog

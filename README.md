@@ -12,7 +12,7 @@ Add this to your application's `shard.yml`:
 dependencies:
   hyperloglog:
     github: algo-cr/hyperloglog
-    branch: main
+    version: ~> 1.0.0
 ```
 
 Requires Crystal `>= 1.22.0`.
