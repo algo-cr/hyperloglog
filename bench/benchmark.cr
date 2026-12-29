@@ -143,4 +143,17 @@ results << BenchHarness.run("hll_deserialize", 1.0 / 1_000.0, "K ops/s", reps: 2
   HyperLogLog.deserialize(raw).registers[0].to_u64
 end
 
+# 6. HyperLogLog::Sparse (p = 14) sparse & dense paths
+sparse_small = HyperLogLog::Sparse.new(precision: 14)
+200_u64.times { |i| sparse_small.add(i) }
+results << BenchHarness.run("hll_sparse_est_200", 1.0 / 1_000.0, "K ops/s", reps: 50_000) do
+  sparse_small.estimate.to_u64
+end
+
+sparse_dense = HyperLogLog::Sparse.new(precision: 14)
+100_000_u64.times { |i| sparse_dense.add(i) }
+results << BenchHarness.run("hll_p14_dense_est", 1.0 / 1_000.0, "K ops/s", reps: 2_000) do
+  sparse_dense.estimate.to_u64
+end
+
 BenchHarness.emit("hyperloglog", results, json_mode)

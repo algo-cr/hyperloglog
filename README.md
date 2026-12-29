@@ -1,8 +1,9 @@
 # hyperloglog
 
-Constant-memory, mergeable **HyperLogLog** cardinality estimator (`p = 12`, 4,096 registers) in pure Crystal using the **Ertl (2017)** unbiased estimator and **XXH64** (`algo-cr/xxhash`) hashing.
+Mergeable **HyperLogLog** cardinality estimators in pure Crystal using the **Ertl (2017)** unbiased estimator and **XXH64** (`algo-cr/xxhash`) hashing:
 
-Relative standard error is approximately `1.04 / sqrt(4096) ≈ 1.625%` across small (linear-counting regime), medium, and very large cardinalities while consuming a fixed 4 KiB register buffer.
+- **`HyperLogLog`** — Fixed 4 KiB dense register sketch (`p = 12`, 4,096 registers, ~1.625% standard error).
+- **`HyperLogLog::Sparse`** — Adaptive sparse-to-dense sketch (`p` in `4..16`, default `p = 14` = 16,384 registers, ~0.81% standard error) that keeps low-cardinality sketches tiny and promotes seamlessly to dense registers above `sparse_threshold`.
 
 ## Installation
 
@@ -12,7 +13,7 @@ Add this to your application's `shard.yml`:
 dependencies:
   hyperloglog:
     github: algo-cr/hyperloglog
-    version: ~> 1.0.0
+    version: ~> 1.1.0
 ```
 
 Requires Crystal `>= 1.22.0`.
@@ -22,6 +23,7 @@ Requires Crystal `>= 1.22.0`.
 ```crystal
 require "hyperloglog"
 
+# 1. Fixed 4 KiB dense HyperLogLog (p = 12)
 hll = HyperLogLog.new
 hll.add("user-1")
 hll.add(42_u64)
@@ -41,6 +43,13 @@ hll.merge(other)
 # Fixed 4,096-byte raw register serialization
 bytes = hll.serialize
 restored = HyperLogLog.deserialize(bytes)
+
+# 2. Adaptive sparse-to-dense HyperLogLog (default p = 14)
+sparse = HyperLogLog::Sparse.new(precision: 14, sparse_threshold: 1024)
+sparse.add("session-1") # => true (changed)
+sparse.sparse?          # => true (compact until 1,024 active registers)
+puts sparse.estimate
+restored_sparse = HyperLogLog::Sparse.deserialize(sparse.serialize)
 ```
 
 ## Development

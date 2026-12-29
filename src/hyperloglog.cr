@@ -21,7 +21,7 @@ require "xxhash"
 # ```
 class HyperLogLog
   # Current shard version.
-  VERSION = "1.0.0"
+  VERSION = "1.1.0"
 
   # Base exception for HyperLogLog errors.
   class Error < Exception
@@ -243,7 +243,7 @@ class HyperLogLog
     ALPHA_INF * m * m / z
   end
 
-  private def ertl_sigma(x : Float64) : Float64
+  protected def self.ertl_sigma(x : Float64) : Float64
     return Float64::INFINITY if x == 1.0
     y = 1.0
     z = x
@@ -257,7 +257,7 @@ class HyperLogLog
     z
   end
 
-  private def ertl_tau(x : Float64) : Float64
+  protected def self.ertl_tau(x : Float64) : Float64
     return 0.0 if x == 0.0 || x == 1.0
     y = 1.0
     z = 1.0 - x
@@ -270,4 +270,14 @@ class HyperLogLog
     end
     z / 3.0
   end
+
+  private def ertl_sigma(x : Float64) : Float64
+    HyperLogLog.ertl_sigma(x)
+  end
+
+  private def ertl_tau(x : Float64) : Float64
+    HyperLogLog.ertl_tau(x)
+  end
 end
+
+require "./hyperloglog/sparse"

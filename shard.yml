@@ -1,11 +1,12 @@
 name: hyperloglog
-version: 1.0.0
+version: 1.1.0
 authors:
   - Stephen Belanger
 
 description: |
-  Constant-memory mergeable HyperLogLog cardinality estimator (p = 12,
-  4,096 registers) using the Ertl (2017) unbiased estimator and XXH64 hashing.
+  Mergeable HyperLogLog cardinality estimators in pure Crystal using the Ertl (2017)
+  unbiased estimator and XXH64 hashing: fixed 4 KiB dense HyperLogLog (p = 12) and
+  adaptive sparse-to-dense HyperLogLog::Sparse (configurable p = 4..16, default p = 14).
 
 dependencies:
   xxhash:
